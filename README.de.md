@@ -54,9 +54,9 @@ auf dem eigenen Host, keine Accounts, kein Premium-Tier.
 Ausführliche Anleitung inkl. Diensten/Docker: **[INSTALL.md](INSTALL.md)**.
 
 ```sh
-go build -o raidcal.exe ./cmd/raidcal   # Linux: GOOS=linux → raidcal
+go build -o raidcal ./cmd/raidcal     # Windows: raidcal.exe
 cp config.example.yaml config.yaml    # anpassen!
-./raidcal.exe -config config.yaml
+./raidcal -config config.yaml
 ```
 
 Eine Binary genügt — Templates, CSS, Themes, Instanz-Vorlagen sind
@@ -91,13 +91,14 @@ Settings, Templates, Bans, Theme-Upload, Serien-Verwaltung).
 
 ## Betrieb
 
-- **Linux/systemd**: Binary + config.yaml ablegen, Unit mit
-  `ExecStart=/opt/raidcal/raidcal -config /opt/raidcal/config.yaml`,
-  `Restart=always`, WorkingDirectory = Ablageort (data/ liegt daneben)
+- **Linux/systemd**: gehärtete Referenz-Unit in
+  `packaging/systemd/` — Binary unter `/opt/raidcal`, Config unter
+  `/etc/raidcal`, mutable Daten unter `/var/lib/raidcal`
 - **Windows**: Dienst via nssm (`nssm install raidcal …\raidcal.exe`)
   oder geplante Aufgabe beim Boot
-- **Docker**: `FROM scratch`-fähig (kein CGO); Binary + config als
-  Mount, `data/` als Volume
+- **Docker**: Multi-Stage-Scratch-Image (kein CGO) inkl. CA-Roots
+  und Zeitzonendaten; läuft unprivilegiert als UID/GID 65532, State in
+  einem `/var/lib/raidcal`-Volume
 - **Backup**: `raidcal.db` sichern (laufend: `VACUUM INTO`/`.backup`)
 
 ## Rechtliches

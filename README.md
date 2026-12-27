@@ -92,13 +92,14 @@ settings, templates, bans, theme upload, series management).
 
 ## Operation
 
-- **Linux/systemd**: drop binary + config.yaml, unit with
-  `ExecStart=/opt/raidcal/raidcal -config /opt/raidcal/config.yaml`,
-  `Restart=always`, WorkingDirectory = install dir (data/ lives beside)
+- **Linux/systemd**: hardened reference unit in
+  `packaging/systemd/` — binary under `/opt/raidcal`, config under
+  `/etc/raidcal`, mutable state under `/var/lib/raidcal`
 - **Windows**: service via nssm (`nssm install raidcal …\raidcal.exe`)
   or a scheduled task at boot
-- **Docker**: `FROM scratch`-ready (no CGO); binary + config as
-  mounts, `data/` as volume
+- **Docker**: multi-stage scratch image (no CGO) with CA roots and
+  timezone data included; runs unprivileged as UID/GID 65532, state in
+  a `/var/lib/raidcal` volume
 - **Backup**: save `raidcal.db` (while running: `VACUUM INTO`/`.backup`)
 
 ## Legal
