@@ -1,0 +1,41 @@
+[Unit]
+Description=ts6-calbot raid/event calendar for TeamSpeak 6
+Documentation=https://github.com/lordaeron-priv/ts6-calbot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=raidcal
+Group=raidcal
+StateDirectory=raidcal
+WorkingDirectory=/var/lib/raidcal
+ExecStart=/opt/raidcal/raidcal -config /etc/raidcal/config.yaml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/raidcal
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+LockPersonality=true
+RemoveIPC=true
+
+[Install]
+WantedBy=multi-user.target
