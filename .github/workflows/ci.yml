@@ -2,18 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux]
   pull_request:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.26.12", "1.27.5"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25"
+          go-version: ${{ matrix.go-version }}
           cache: true
 
       - name: Vet
@@ -24,3 +28,42 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      - name: Race test
+        run: go test -race ./...
+
+  release-packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Verify release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./release.sh 0.0.0-ci
+
+          for arch in amd64 arm64; do
+            pkg="raidcal_0.0.0-ci_linux_${arch}"
+            tmp="$(mktemp -d)"
+            tar xzf "dist/raidcal_0.0.0-ci/${pkg}.tar.gz" -C "$tmp"
+            test -x "$tmp/$pkg/raidcal"
+            if [ "$arch" = amd64 ]; then
+              "$tmp/$pkg/raidcal" -h 2>&1 | grep -- '-config'
+            fi
+          done
+
+          python3 - <<'PY'
+          import zipfile
+
+          path = "dist/raidcal_0.0.0-ci/raidcal_0.0.0-ci_windows_amd64.zip"
+          with zipfile.ZipFile(path) as zf:
+              info = zf.getinfo("raidcal_0.0.0-ci_windows_amd64/raidcal.exe")
+              mode = info.external_attr >> 16
+              assert mode & 0o111, oct(mode)
+          PY
