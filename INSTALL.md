@@ -108,7 +108,9 @@ is printed, e.g.
 
 Stop the daemon, paste that value into `hostkey_sha256`, start again.
 Now the connection is pinned (TOFU) — a changed key will refuse to
-connect instead of silently trusting it. If the first run happens as a
+connect instead of silently trusting it. The trailing Base64 padding
+(`=`) is optional: values copied from RaidCal's log, `ssh-keygen` or
+`ssh-keyscan` all match the same key. If the first run happens as a
 systemd or Docker service, the same fingerprint appears in the service
 logs.
 
