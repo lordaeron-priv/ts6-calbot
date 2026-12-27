@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lordaeron-priv/ts6-calbot/internal/config"
@@ -15,10 +16,13 @@ import (
 )
 
 // Execer = minimale Query-Fassade (session.Session erfuellt sie).
-type Execer interface{ Exec(*query.Command) query.Result }
+type Execer interface {
+	Exec(*query.Command) query.Result
+}
 
 // Sync haelt den Kalender-Channel + Temp-Raeume aktuell.
 type Sync struct {
+	mu  sync.Mutex
 	cfg *config.Config
 	st  *store.Store
 	q   Execer
@@ -33,6 +37,8 @@ func New(cfg *config.Config, st *store.Store, q Execer,
 // RenderChannel schreibt die Eventliste in die Beschreibung des
 // Kalender-Channels (BB-Markup wird vom Client gerendert).
 func (s *Sync) RenderChannel() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	name := s.cfg.Calendar.ChannelName
 	if name == "" {
 		return
@@ -59,18 +65,32 @@ func (s *Sync) RenderChannel() {
 		setter.SetCalCid(fmt.Sprint(cid))
 	}
 	desc := s.buildDescription()
-	// Beschreibung nur setzen wenn geaendert (Query-Verschleiss sparen)
-	r := s.q.Exec((&query.Command{Name: "channeledit"}).
-		P("cid", fmt.Sprint(cid)).
-		P("channel_description", desc))
-	if !r.OK {
+	topic := s.nextLine()
+	info := s.q.Exec((&query.Command{Name: "channelinfo"}).
+		P("cid", fmt.Sprint(cid)))
+	hasInfo := info.OK && len(info.Rows) > 0
+	curDesc, curTopic := "", ""
+	if hasInfo {
+		curDesc = info.Rows[0]["channel_description"]
+		curTopic = info.Rows[0]["channel_topic"]
+	}
+	// Beschreibung/Topic nur setzen wenn geaendert — jeder channeledit
+	// erzeugt sonst eine sichtbare Client-Meldung. Beide Felder gehen in
+	// ein Kommando, damit ein Render hoechstens eine Edit-Meldung ausloest.
+	if hasInfo && curDesc == desc && curTopic == topic {
+		return
+	}
+	cmd := (&query.Command{Name: "channeledit"}).
+		P("cid", fmt.Sprint(cid))
+	if !hasInfo || curDesc != desc {
+		cmd.P("channel_description", desc)
+	}
+	if !hasInfo || curTopic != topic {
+		cmd.P("channel_topic", topic)
+	}
+	if r := s.q.Exec(cmd); !r.OK {
 		s.log.Warn("channeledit fehlgeschlagen", "err", r.Message)
 	}
-	// Topic = kompakte naechste-Zeile
-	topic := s.nextLine()
-	s.q.Exec((&query.Command{Name: "channeledit"}).
-		P("cid", fmt.Sprint(cid)).
-		P("channel_topic", topic))
 }
 
 // findChannelCid sucht die cid per Namen (exakter Match).
