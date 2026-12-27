@@ -56,7 +56,7 @@ func main() {
 			b.HandleTextMessage(props)
 		}
 	}
-	trigger := func() { sy.RenderChannel() }
+	trigger := sy.RequestRender
 	b.OnChange = trigger
 	sess.ConnectedFunc = trigger
 

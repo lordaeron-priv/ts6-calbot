@@ -22,11 +22,15 @@ type Execer interface {
 
 // Sync haelt den Kalender-Channel + Temp-Raeume aktuell.
 type Sync struct {
-	mu  sync.Mutex
+	mu  sync.Mutex // serialisiert die Query-Kommandos eines Renderlaufs
 	cfg *config.Runtime
 	st  *store.Store
 	q   Execer
 	log *slog.Logger
+
+	trigMu       sync.Mutex
+	renderActive bool
+	renderAgain  bool
 }
 
 func New(cfg *config.Runtime, st *store.Store, q Execer,
@@ -34,11 +38,55 @@ func New(cfg *config.Runtime, st *store.Store, q Execer,
 	return &Sync{cfg: cfg, st: st, q: q, log: log}
 }
 
+// RequestRender merkt einen Render-Aenderungsimpuls an und startet
+// hoechstens einen Hintergrundlauf. Weitere Impulse waehrend eines
+// Laufs werden auf genau einen Nachlauf zusammengefasst.
+func (s *Sync) RequestRender() {
+	s.trigMu.Lock()
+	if s.renderActive {
+		s.renderAgain = true
+		s.trigMu.Unlock()
+		return
+	}
+	s.renderActive = true
+	s.trigMu.Unlock()
+	go s.renderLoop()
+}
+
+func (s *Sync) renderLoop() {
+	for {
+		s.RenderChannel()
+		s.trigMu.Lock()
+		if !s.renderAgain {
+			s.renderActive = false
+			s.trigMu.Unlock()
+			return
+		}
+		s.renderAgain = false
+		s.trigMu.Unlock()
+	}
+}
+
+// queryOpen nutzt die Readiness der Session, wenn sie eine anbietet.
+// Schlanke Test-Fakes ohne IsOpen gelten als immer bereit.
+func (s *Sync) queryOpen() bool {
+	if q, ok := s.q.(interface{ IsOpen() bool }); ok {
+		return q.IsOpen()
+	}
+	return true
+}
+
 // RenderChannel schreibt die Eventliste in die Beschreibung des
 // Kalender-Channels (BB-Markup wird vom Client gerendert).
 func (s *Sync) RenderChannel() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Ohne stehende Query-Session ist ein Render unmoeglich. Der Impuls
+	// muss hier nicht aufgestaut werden: der naechste Connect feuert
+	// ueber ConnectedFunc erneut, danach folgen normale OnChange-Impulse.
+	if !s.queryOpen() {
+		return
+	}
 	cfg := s.cfg.Snapshot()
 	name := cfg.Calendar.ChannelName
 	if name == "" {
