@@ -296,7 +296,10 @@ func (c *Client) keepalive() {
 	for {
 		select {
 		case <-t.C:
-			c.Exec(&Command{Name: "version"})
+			if r := c.Exec(&Command{Name: "version"}); !r.OK {
+				c.drop(fmt.Errorf("keepalive: %s", r.Message))
+				return
+			}
 		case <-c.closed:
 			return
 		}
