@@ -9,7 +9,7 @@ query:
   password: "CHANGE-ME"
   sid: 1                         # virtual server id
   # Host-key pinning (SHA256). Empty = fingerprint is logged on
-  # first connect → paste it here (TOFU).
+  # first connect → paste it here (TOFU). Base64 padding is optional.
   hostkey_sha256: ""
   throttle_ms: 120               # min. delay between commands (anti-flood)
 

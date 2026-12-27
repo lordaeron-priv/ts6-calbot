@@ -31,6 +31,25 @@ func mustStderr(s *ssh.Session) io.Reader {
 	return r
 }
 
+// hostKeyFingerprintSHA256 ist der Base64-SHA256-Fingerprint im
+// OpenSSH-Format. StdEncoding enthaelt das Padding ("="); ssh-keygen
+// und ssh-keyscan zeigen denselben Fingerprint ohne Padding an.
+func hostKeyFingerprintSHA256(k ssh.PublicKey) string {
+	h := sha256.Sum256(k.Marshal())
+	return "SHA256:" + base64.StdEncoding.EncodeToString(h[:])
+}
+
+// canonicalHostKeySHA256 normalisiert Nutzereingaben und interne
+// Fingerprints fuer den Vergleich: aeussere Leerzeichen und Base64-
+// Padding am Ende sind nicht Teil des eigentlichen Fingerprints.
+func canonicalHostKeySHA256(fp string) string {
+	return strings.TrimRight(strings.TrimSpace(fp), "=")
+}
+
+func hostKeyEqualSHA256(got, want string) bool {
+	return canonicalHostKeySHA256(got) == canonicalHostKeySHA256(want)
+}
+
 // Result einer Query-Antwort.
 type Result struct {
 	OK      bool
@@ -61,8 +80,8 @@ type Client struct {
 	sshC *ssh.Client
 	sess *ssh.Session
 
-	sendq   chan *pendingReq
-	mu      sync.Mutex
+	sendq    chan *pendingReq
+	mu       sync.Mutex
 	inflight []*pendingReq
 	lastSent time.Time
 
@@ -92,20 +111,19 @@ func (c *Client) Connect() error {
 	var cb ssh.HostKeyCallback
 	if c.hostKeySHA256 != "" {
 		cb = func(_ string, _ net.Addr, k ssh.PublicKey) error {
-			h := sha256.Sum256(k.Marshal())
-			fp := "SHA256:" + base64.StdEncoding.EncodeToString(h[:])
-			if fp != c.hostKeySHA256 {
+			fp := hostKeyFingerprintSHA256(k)
+			if !hostKeyEqualSHA256(fp, c.hostKeySHA256) {
 				return fmt.Errorf("host-key mismatch: %s (erwartet %s)",
-					fp, c.hostKeySHA256)
+					canonicalHostKeySHA256(fp),
+					canonicalHostKeySHA256(c.hostKeySHA256))
 			}
 			return nil
 		}
 	} else {
 		cb = func(_ string, _ net.Addr, k ssh.PublicKey) error {
-			h := sha256.Sum256(k.Marshal())
-			fp := "SHA256:" + base64.StdEncoding.EncodeToString(h[:])
+			fp := hostKeyFingerprintSHA256(k)
 			c.log.Warn("host-key NICHT gepinnt — bitte in config.yaml setzen",
-				"fingerprint", fp)
+				"fingerprint", canonicalHostKeySHA256(fp))
 			return nil
 		}
 	}
@@ -160,7 +178,9 @@ func (c *Client) Exec(cmd *Command) Result {
 	case r := <-req.done:
 		return r
 	case <-time.After(30 * time.Second):
+		c.mu.Lock()
 		req.abandoned = true // bleibt in-flight → Antwort wird verworfen
+		c.mu.Unlock()
 		return Result{Code: -12, Message: "timeout"}
 	}
 }
