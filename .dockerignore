@@ -1,0 +1,14 @@
+.git
+.github
+.devin
+dist
+build
+data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+config.yaml
+raidcal
+raidcal.exe
