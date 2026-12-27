@@ -40,22 +40,24 @@ type loginToken struct {
 
 // Bot verarbeitet PM-/Channel-Kommandos.
 type Bot struct {
-	cfg *config.Config
-	st  *store.Store
-	q   QueryAPI
-	log *slog.Logger
-	lang string
+	cfg      *config.Runtime
+	st       *store.Store
+	q        QueryAPI
+	log      *slog.Logger
 	OnChange func() // Sync-Trigger (Kalender-Channel neu rendern)
 
 	tokMu  sync.Mutex
 	tokens map[string]loginToken
 }
 
-func New(cfg *config.Config, st *store.Store, q QueryAPI,
+func New(cfg *config.Runtime, st *store.Store, q QueryAPI,
 	log *slog.Logger) *Bot {
-	return &Bot{cfg: cfg, st: st, q: q, log: log, lang: cfg.Bot.Lang,
+	return &Bot{cfg: cfg, st: st, q: q, log: log,
 		tokens: map[string]loginToken{}}
 }
+
+// lang = aktuelle Bot-Sprache aus dem jeweils gueltigen Config-Snapshot.
+func (b *Bot) lang() string { return b.cfg.Snapshot().Bot.Lang }
 
 // RedeemToken loest einen Login-Token ein (Web /auth?t=).
 // Einmalig + 10 min TTL. Liefert cldbid+nick+sgs des Users.
@@ -117,7 +119,7 @@ func (b *Bot) HandleTextMessage(props map[string]string) {
 	pmReply := false // RSVP-Quittungen immer privat
 	switch cmd {
 	case "help":
-		reply = i18n.T(b.lang, "help")
+		reply = i18n.T(b.lang(), "help")
 	case "events", "list":
 		reply = b.cmdEvents()
 	case "event":
@@ -139,21 +141,21 @@ func (b *Bot) HandleTextMessage(props map[string]string) {
 	case "me":
 		reply = b.cmdMe(cldbid, nick)
 	case "add":
-		if !b.cfg.IsPlanner(cldbid, sgs) || b.st.IsBanned(cldbid, 0) {
-			reply = i18n.T(b.lang, "admin_only")
+		if !b.cfg.Snapshot().IsPlanner(cldbid, sgs) || b.st.IsBanned(cldbid, 0) {
+			reply = i18n.T(b.lang(), "admin_only")
 		} else {
 			reply = b.cmdAdd(args, cldbid)
 		}
 	case "poll":
-		if !b.cfg.IsPlanner(cldbid, sgs) || b.st.IsBanned(cldbid, 0) {
-			reply = i18n.T(b.lang, "admin_only")
+		if !b.cfg.Snapshot().IsPlanner(cldbid, sgs) || b.st.IsBanned(cldbid, 0) {
+			reply = i18n.T(b.lang(), "admin_only")
 		} else {
 			reply = b.cmdPoll(args, cldbid)
 		}
 	case "cancel":
 		reply = b.cmdCancel(args, cldbid, sgs)
 	default:
-		reply = i18n.T(b.lang, "help")
+		reply = i18n.T(b.lang(), "help")
 	}
 	if pmReply {
 		replyFn = func(l string) { b.q.SendPM(clid, l) }
@@ -166,13 +168,13 @@ func (b *Bot) HandleTextMessage(props map[string]string) {
 func (b *Bot) cmdEvents() string {
 	evs, err := b.st.ListEvents(time.Now().Unix(), false)
 	if err != nil || len(evs) == 0 {
-		return i18n.T(b.lang, "no_events")
+		return i18n.T(b.lang(), "no_events")
 	}
 	var sb strings.Builder
-	sb.WriteString(i18n.T(b.lang, "events_header"))
+	sb.WriteString(i18n.T(b.lang(), "events_header"))
 	for _, e := range evs {
 		yes := countYes(b.st, e.ID)
-		sb.WriteString("\n" + i18n.T(b.lang, "event_line",
+		sb.WriteString("\n" + i18n.T(b.lang(), "event_line",
 			e.ID, e.Title, time.Unix(e.StartTS, 0).Format("02.01. 15:04"),
 			e.DurationMin, yes))
 	}
@@ -182,14 +184,14 @@ func (b *Bot) cmdEvents() string {
 func (b *Bot) cmdEvent(args []string) string {
 	id, ok := atoiArg(args, 0)
 	if !ok {
-		return i18n.T(b.lang, "help")
+		return i18n.T(b.lang(), "help")
 	}
 	e, err := b.st.GetEvent(id)
 	if err != nil {
-		return i18n.T(b.lang, "event_not_found", id)
+		return i18n.T(b.lang(), "event_not_found", id)
 	}
 	rsvps, _ := b.st.ListRSVPs(id)
-	return cal.FormatEvent(b.lang, e, rsvps)
+	return cal.FormatEvent(b.lang(), e, rsvps)
 }
 
 // nextEvent = das naechste offene Event (fuer id-lose Kommandos).
@@ -203,7 +205,7 @@ func (b *Bot) nextEvent() (*store.Event, error) {
 
 func (b *Bot) cmdRSVP(cldbid, nick string, args []string) string {
 	if len(args) == 0 {
-		return i18n.T(b.lang, "help")
+		return i18n.T(b.lang(), "help")
 	}
 	// id optional: "!rsvp ja" → naechstes Event
 	var id int64
@@ -214,16 +216,16 @@ func (b *Bot) cmdRSVP(cldbid, nick string, args []string) string {
 	} else {
 		e, err := b.nextEvent()
 		if err != nil {
-			return i18n.T(b.lang, "no_events")
+			return i18n.T(b.lang(), "no_events")
 		}
 		id = e.ID
 	}
 	if len(args) <= stateIdx {
-		return i18n.T(b.lang, "help")
+		return i18n.T(b.lang(), "help")
 	}
 	state, ok := cal.ParseState(args[stateIdx])
 	if !ok {
-		return i18n.T(b.lang, "rsvp_bad_state")
+		return i18n.T(b.lang(), "rsvp_bad_state")
 	}
 	role, class, rest := parseRoleClass(args[stateIdx+1:])
 	return b.setRSVP(id, cldbid, nick, state, role, class,
@@ -240,7 +242,7 @@ func (b *Bot) cmdQuick(cldbid, nick, state string, args []string) string {
 	} else {
 		e, err := b.nextEvent()
 		if err != nil {
-			return i18n.T(b.lang, "no_events")
+			return i18n.T(b.lang(), "no_events")
 		}
 		id = e.ID
 	}
@@ -291,10 +293,10 @@ func (b *Bot) setRSVP(id int64, cldbid, nick, state, role, class,
 	note string) string {
 	e, err := b.st.GetEvent(id)
 	if err != nil {
-		return i18n.T(b.lang, "event_not_found", id)
+		return i18n.T(b.lang(), "event_not_found", id)
 	}
 	if b.st.IsBanned(cldbid, id) {
-		return i18n.T(b.lang, "rsvp_banned")
+		return i18n.T(b.lang(), "rsvp_banned")
 	}
 	status := "confirmed"
 	if state == "yes" {
@@ -315,18 +317,18 @@ func (b *Bot) setRSVP(id int64, cldbid, nick, state, role, class,
 	}
 	// Nachruecken: freie Plaetze → aelteste Standby-User informieren
 	for _, dbid := range b.st.PromoteStandby(e) {
-		b.pmCldbid(dbid, i18n.T(b.lang, "promoted", id, e.Title))
+		b.pmCldbid(dbid, i18n.T(b.lang(), "promoted", id, e.Title))
 	}
 	if b.OnChange != nil {
 		go b.OnChange()
 	}
 	switch status {
 	case "standby":
-		return i18n.T(b.lang, "rsvp_standby", id)
+		return i18n.T(b.lang(), "rsvp_standby", id)
 	case "pending":
-		return i18n.T(b.lang, "rsvp_pending", id)
+		return i18n.T(b.lang(), "rsvp_pending", id)
 	}
-	return i18n.T(b.lang, "rsvp_saved", id, state)
+	return i18n.T(b.lang(), "rsvp_saved", id, state)
 }
 
 // PMUser = oeffentliche Variante fuer web.TokenRedeemer.
@@ -355,18 +357,19 @@ func (b *Bot) cmdKalender(clid, cldbid, nick string,
 	buf := make([]byte, 16)
 	rand.Read(buf)
 	token := fmt.Sprintf("%x", buf)
+	cfg := b.cfg.Snapshot()
 	b.tokMu.Lock()
 	b.tokens[token] = loginToken{cldbid: cldbid, nick: nick, sgs: sgs,
 		expires: time.Now().Add(
-			time.Duration(b.cfg.Bot.TokenMin) * time.Minute)}
+			time.Duration(cfg.Bot.TokenMin) * time.Minute)}
 	b.tokMu.Unlock()
 	link := token // Fallback: nacktes Token zum Eintippen
-	if b.cfg.Web.PublicURL != "" {
-		link = strings.TrimSuffix(b.cfg.Web.PublicURL, "/") +
+	if pub := cfg.Web.PublicURL; pub != "" {
+		link = strings.TrimSuffix(pub, "/") +
 			"/auth?t=" + token
 	}
-	b.q.SendPM(clid, i18n.T(b.lang, "kalender_pm", link))
-	return i18n.T(b.lang, "kalender_sent")
+	b.q.SendPM(clid, i18n.T(b.lang(), "kalender_pm", link))
+	return i18n.T(b.lang(), "kalender_sent")
 }
 
 func (b *Bot) cmdMe(cldbid, nick string) string {
@@ -382,7 +385,7 @@ func (b *Bot) cmdMe(cldbid, nick string) string {
 		}
 	}
 	if sb.Len() == 0 {
-		return i18n.T(b.lang, "no_events")
+		return i18n.T(b.lang(), "no_events")
 	}
 	return sb.String()[1:]
 }
@@ -391,20 +394,20 @@ func (b *Bot) cmdAdd(args []string, cldbid string) string {
 	joined := strings.Join(args, " ")
 	parts := strings.Split(joined, "|")
 	if len(parts) < 3 {
-		return i18n.T(b.lang, "usage_add")
+		return i18n.T(b.lang(), "usage_add")
 	}
 	start, err := time.ParseInLocation("2006-01-02 15:04",
 		strings.TrimSpace(parts[1]), time.Local)
 	if err != nil {
-		return i18n.T(b.lang, "usage_add")
+		return i18n.T(b.lang(), "usage_add")
 	}
 	dur, err := strconv.Atoi(strings.TrimSpace(parts[2]))
 	if err != nil || dur <= 0 {
-		return i18n.T(b.lang, "usage_add")
+		return i18n.T(b.lang(), "usage_add")
 	}
 	title := strings.TrimSpace(parts[0])
 	if title == "" {
-		return i18n.T(b.lang, "usage_add")
+		return i18n.T(b.lang(), "usage_add")
 	}
 	e := &store.Event{
 		Title:       title,
@@ -412,7 +415,7 @@ func (b *Bot) cmdAdd(args []string, cldbid string) string {
 		DurationMin: dur,
 		CreatedBy:   cldbid, // Ersteller-Check (Web) laeuft ueber cldbid
 		CreatedTS:   time.Now().Unix(),
-		RemindMin:   b.cfg.Remind.DefaultMin,
+		RemindMin:   b.cfg.Snapshot().Remind.DefaultMin,
 	}
 	if len(parts) > 3 {
 		e.Description = strings.TrimSpace(parts[3])
@@ -438,9 +441,9 @@ func (b *Bot) cmdAdd(args []string, cldbid string) string {
 		go b.OnChange()
 	}
 	if every > 0 {
-		return i18n.T(b.lang, "added_series", id, e.Title, count)
+		return i18n.T(b.lang(), "added_series", id, e.Title, count)
 	}
-	return i18n.T(b.lang, "added", id, e.Title)
+	return i18n.T(b.lang(), "added", id, e.Title)
 }
 
 // cmdPoll: !poll <Titel>|<JJJJ-MM-TT HH:MM>|<...> — mind. 2 Optionen,
@@ -448,18 +451,18 @@ func (b *Bot) cmdAdd(args []string, cldbid string) string {
 func (b *Bot) cmdPoll(args []string, cldbid string) string {
 	parts := strings.Split(strings.Join(args, " "), "|")
 	if len(parts) < 3 {
-		return i18n.T(b.lang, "usage_poll")
+		return i18n.T(b.lang(), "usage_poll")
 	}
 	title := strings.TrimSpace(parts[0])
 	if title == "" {
-		return i18n.T(b.lang, "usage_poll")
+		return i18n.T(b.lang(), "usage_poll")
 	}
 	var starts []int64
 	for _, p := range parts[1:] {
 		t, err := time.ParseInLocation("2006-01-02 15:04",
 			strings.TrimSpace(p), time.Local)
 		if err != nil {
-			return i18n.T(b.lang, "usage_poll")
+			return i18n.T(b.lang(), "usage_poll")
 		}
 		starts = append(starts, t.Unix())
 	}
@@ -468,22 +471,22 @@ func (b *Bot) cmdPoll(args []string, cldbid string) string {
 	if _, err := b.st.CreatePoll(p, starts); err != nil {
 		return "db error"
 	}
-	return i18n.T(b.lang, "poll_added", p.ID)
+	return i18n.T(b.lang(), "poll_added", p.ID)
 }
 
 func (b *Bot) cmdCancel(args []string, cldbid string,
 	sgs []string) string {
 	id, ok := atoiArg(args, 0)
 	if !ok {
-		return i18n.T(b.lang, "usage_cancel")
+		return i18n.T(b.lang(), "usage_cancel")
 	}
 	e, err := b.st.GetEvent(id)
 	if err != nil {
-		return i18n.T(b.lang, "event_not_found", id)
+		return i18n.T(b.lang(), "event_not_found", id)
 	}
 	// nur Admin oder Ersteller
-	if !b.cfg.IsAdmin(cldbid, sgs) && e.CreatedBy != cldbid {
-		return i18n.T(b.lang, "admin_only")
+	if !b.cfg.Snapshot().IsAdmin(cldbid, sgs) && e.CreatedBy != cldbid {
+		return i18n.T(b.lang(), "admin_only")
 	}
 	e.State = "cancelled"
 	if err := b.st.UpdateEvent(e); err != nil {
@@ -492,7 +495,7 @@ func (b *Bot) cmdCancel(args []string, cldbid string,
 	if b.OnChange != nil {
 		go b.OnChange()
 	}
-	return i18n.T(b.lang, "cancelled", id)
+	return i18n.T(b.lang(), "cancelled", id)
 }
 
 func atoiArg(args []string, i int) (int64, bool) {

@@ -55,7 +55,7 @@ func TestCheck(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.License.WarnDays = 45
 	cfg.License.Expiry = "2027-02-01"
-	w := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(config.NewRuntime(cfg), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter,
 		r *http.Request) {
@@ -97,7 +97,7 @@ func TestCheckFetchErrFallback(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.License.WarnDays = 45
 	cfg.License.Expiry = "2020-01-01" // long past → expired
-	w := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(config.NewRuntime(cfg), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(rw http.ResponseWriter, r *http.Request) {

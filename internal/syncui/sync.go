@@ -23,13 +23,13 @@ type Execer interface {
 // Sync haelt den Kalender-Channel + Temp-Raeume aktuell.
 type Sync struct {
 	mu  sync.Mutex
-	cfg *config.Config
+	cfg *config.Runtime
 	st  *store.Store
 	q   Execer
 	log *slog.Logger
 }
 
-func New(cfg *config.Config, st *store.Store, q Execer,
+func New(cfg *config.Runtime, st *store.Store, q Execer,
 	log *slog.Logger) *Sync {
 	return &Sync{cfg: cfg, st: st, q: q, log: log}
 }
@@ -39,7 +39,8 @@ func New(cfg *config.Config, st *store.Store, q Execer,
 func (s *Sync) RenderChannel() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	name := s.cfg.Calendar.ChannelName
+	cfg := s.cfg.Snapshot()
+	name := cfg.Calendar.ChannelName
 	if name == "" {
 		return
 	}
@@ -64,7 +65,7 @@ func (s *Sync) RenderChannel() {
 	if setter, ok := s.q.(interface{ SetCalCid(string) }); ok {
 		setter.SetCalCid(fmt.Sprint(cid))
 	}
-	desc := s.buildDescription()
+	desc := s.buildDescription(cfg)
 	topic := s.nextLine()
 	info := s.q.Exec((&query.Command{Name: "channelinfo"}).
 		P("cid", fmt.Sprint(cid)))
@@ -110,13 +111,13 @@ func (s *Sync) findChannelCid(name string) int64 {
 }
 
 // buildDescription rendert die BB-formatierte Eventliste.
-func (s *Sync) buildDescription() string {
+func (s *Sync) buildDescription(cfg config.Config) string {
 	evs, err := s.st.ListEvents(time.Now().Unix(), false)
 	var sb strings.Builder
-	sb.WriteString("[b]" + s.cfg.Calendar.ChannelDesc + "[/b]\n")
-	if s.cfg.Web.PublicURL != "" {
-		sb.WriteString("[url=" + s.cfg.Web.PublicURL + "]" +
-			s.cfg.Web.PublicURL + "[/url]\n\n")
+	sb.WriteString("[b]" + cfg.Calendar.ChannelDesc + "[/b]\n")
+	if cfg.Web.PublicURL != "" {
+		sb.WriteString("[url=" + cfg.Web.PublicURL + "]" +
+			cfg.Web.PublicURL + "[/url]\n\n")
 	}
 	if err != nil || len(evs) == 0 {
 		sb.WriteString("[i]Keine kommenden Events.[/i]")
@@ -166,6 +167,7 @@ func (s *Sync) nextLine() string {
 // CreateTempChannel legt den Event-Raum an (vom Scheduler gerufen).
 // Topic + Beschreibung tragen die Event-Infos (Start, Dauer, RSVP-Stand).
 func (s *Sync) CreateTempChannel(e *store.Event) (int64, error) {
+	cfg := s.cfg.Snapshot()
 	name := e.ChannelName
 	if name == "" {
 		name = "🗓 " + e.Title
@@ -177,9 +179,9 @@ func (s *Sync) CreateTempChannel(e *store.Event) (int64, error) {
 	if e.Description != "" {
 		desc.WriteString("\n\n" + bbEscape(e.Description))
 	}
-	if s.cfg.Web.PublicURL != "" {
-		desc.WriteString("\n\n[url=" + s.cfg.Web.PublicURL + "]" +
-			s.cfg.Web.PublicURL + "[/url]")
+	if cfg.Web.PublicURL != "" {
+		desc.WriteString("\n\n[url=" + cfg.Web.PublicURL + "]" +
+			cfg.Web.PublicURL + "[/url]")
 	}
 	r := s.q.Exec((&query.Command{Name: "channelcreate"}).
 		P("channel_name", name).
