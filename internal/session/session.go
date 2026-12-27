@@ -17,8 +17,8 @@ import (
 
 // Session = stabile Query-Fassade ueber Reconnects hinweg.
 type Session struct {
-	cfg *config.Config
-	log *slog.Logger
+	cfg      *config.Runtime
+	log      *slog.Logger
 	cur      atomic.Pointer[query.Client]
 	selfClid atomic.Value // string — eigener clid
 	calCid   atomic.Value // string — Kalender-Channel-cid
@@ -29,7 +29,7 @@ type Session struct {
 	ConnectedFunc func()
 }
 
-func New(cfg *config.Config, log *slog.Logger) *Session {
+func New(cfg *config.Runtime, log *slog.Logger) *Session {
 	return &Session{cfg: cfg, log: log}
 }
 
@@ -73,7 +73,8 @@ func (s *Session) Run(ctx context.Context) {
 
 // connectOnce: eine komplette Session (SSH + use + nick + register).
 func (s *Session) connectOnce() error {
-	qc := s.cfg.Query
+	snap := s.cfg.Snapshot()
+	qc := snap.Query
 	cl := query.New(qc.Host, qc.Port, qc.User, qc.Password,
 		qc.HostKeySHA256, qc.ThrottleMs, s.log)
 	cl.NotifyFunc = s.NotifyFunc
@@ -88,7 +89,7 @@ func (s *Session) connectOnce() error {
 	}
 	// Bot-Name setzen
 	cl.Exec((&query.Command{Name: "clientupdate"}).
-		P("client_nickname", s.cfg.Bot.Name))
+		P("client_nickname", snap.Bot.Name))
 	// Eigenen clid merken (fuer clientmove + Selbst-Filter)
 	if r := cl.Exec(&query.Command{Name: "whoami"}); r.OK &&
 		len(r.Rows) > 0 {
@@ -98,7 +99,7 @@ func (s *Session) connectOnce() error {
 	// calCid vorher zuruecksetzen — sonst bleibt bei geloeschtem
 	// Channel eine tote cid aus der vorigen Session stehen.
 	s.calCid.Store("")
-	if cid := s.findChannel(cl, s.cfg.Calendar.ChannelName); cid != "" {
+	if cid := s.findChannel(cl, snap.Calendar.ChannelName); cid != "" {
 		s.calCid.Store(cid)
 		if me, _ := s.selfClid.Load().(string); me != "" {
 			if r := cl.Exec((&query.Command{Name: "clientmove"}).

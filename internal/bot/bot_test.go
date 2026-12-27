@@ -22,7 +22,7 @@ func tmpBot(t *testing.T) *Bot {
 	cfg := &config.Config{}
 	cfg.Bot.Lang = "de"
 	cfg.Remind.DefaultMin = 15
-	return New(cfg, s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return New(config.NewRuntime(cfg), s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func TestParseRole(t *testing.T) {

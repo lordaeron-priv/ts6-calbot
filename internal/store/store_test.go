@@ -184,3 +184,30 @@ func TestPollLifecycle(t *testing.T) {
 		t.Fatalf("state=%s", got.State)
 	}
 }
+
+func TestSetSettingsBatch(t *testing.T) {
+	s := tmpStore(t)
+	if err := s.SetSettings(map[string]string{
+		"bot.lang":       "en",
+		"web.public_url": "http://example.test",
+	}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	ov, err := s.AllSettings()
+	if err != nil {
+		t.Fatalf("AllSettings: %v", err)
+	}
+	if ov["bot.lang"] != "en" || ov["web.public_url"] != "http://example.test" {
+		t.Fatalf("overlay = %#v", ov)
+	}
+	if err := s.SetSettings(map[string]string{"bot.lang": ""}); err != nil {
+		t.Fatalf("SetSettings delete: %v", err)
+	}
+	ov, _ = s.AllSettings()
+	if _, ok := ov["bot.lang"]; ok {
+		t.Fatalf("bot.lang overlay wurde nicht geloescht: %#v", ov)
+	}
+	if ov["web.public_url"] != "http://example.test" {
+		t.Fatalf("unabhaengiger overlay-Wert veraendert: %#v", ov)
+	}
+}

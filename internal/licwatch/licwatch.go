@@ -64,13 +64,13 @@ func (s Status) ExpiryStr() string {
 
 // Watcher runs the periodic check and keeps the latest Status.
 type Watcher struct {
-	cfg *config.Config
+	cfg *config.Runtime
 	log *slog.Logger
 	hc  *http.Client
 	cur atomic.Value // stores Status
 }
 
-func New(cfg *config.Config, log *slog.Logger) *Watcher {
+func New(cfg *config.Runtime, log *slog.Logger) *Watcher {
 	return &Watcher{cfg: cfg, log: log,
 		hc: &http.Client{Timeout: 15 * time.Second}}
 }
@@ -120,9 +120,10 @@ func (w *Watcher) check(ctx context.Context, q Execer) {
 		}
 	}
 	// Config fallback — authoritative while upstream notes carry no date.
+	lic := w.cfg.Snapshot().License
 	if st.Expiry.IsZero() {
 		if exp, err := time.Parse("2006-01-02",
-			w.cfg.License.Expiry); err == nil {
+			lic.Expiry); err == nil {
 			st.Expiry, st.Source = exp, "config"
 		}
 	}
@@ -130,7 +131,7 @@ func (w *Watcher) check(ctx context.Context, q Execer) {
 		end := st.Expiry.Add(24 * time.Hour) // expiry day counts in full
 		st.DaysLeft = int(time.Until(end).Hours() / 24)
 		st.Expired = time.Now().After(end)
-		st.ExpirySoon = !st.Expired && st.DaysLeft <= w.cfg.License.WarnDays
+		st.ExpirySoon = !st.Expired && st.DaysLeft <= lic.WarnDays
 	}
 	w.cur.Store(st)
 
@@ -196,7 +197,7 @@ const monthNames = `January|February|March|April|May|June|July|August|` +
 var dateRes = []*regexp.Regexp{
 	regexp.MustCompile(`\b20\d\d-\d{1,2}-\d{1,2}\b`), // ISO
 	regexp.MustCompile(`(?i)\b(?:` + monthNames +
-		`)\s+\d{1,2}(?:st|nd|rd|th)?\s*,?\s*20\d\d\b`),  // "February 1st, 2027"
+		`)\s+\d{1,2}(?:st|nd|rd|th)?\s*,?\s*20\d\d\b`), // "February 1st, 2027"
 	regexp.MustCompile(`(?i)\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:` +
 		monthNames + `)\s*,?\s*20\d\d\b`), // "1st of February 2027"
 	regexp.MustCompile(`\b\d{1,2}\.\d{1,2}\.20\d\d\b`), // "01.02.2027"

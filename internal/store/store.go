@@ -725,13 +725,29 @@ func (s *Store) AllSettings() (map[string]string, error) {
 // SetSetting: value="" loescht den Overlay-Eintrag
 // (→ config.yaml-Default greift wieder).
 func (s *Store) SetSetting(key, value string) error {
-	if value == "" {
-		_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, key)
+	return s.SetSettings(map[string]string{key: value})
+}
+
+// SetSettings schreibt mehrere Overlay-Werte in einer Transaktion.
+func (s *Store) SetSettings(values map[string]string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO settings (key,value) VALUES (?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	return err
+	defer tx.Rollback()
+	for key, value := range values {
+		if value == "" {
+			if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO settings (key,value) VALUES (?,?)
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ---------- Bans ----------

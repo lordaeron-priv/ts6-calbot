@@ -54,12 +54,12 @@ func testSync(t *testing.T, desc, topic string) (*Sync, *fakeExecer) {
 	cfg.Calendar.ChannelDesc = "Beschreibung"
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	fx := &fakeExecer{desc: desc, topic: topic}
-	return New(cfg, st, fx, log), fx
+	return New(config.NewRuntime(cfg), st, fx, log), fx
 }
 
 func TestRenderChannelSkipsUnchangedEdit(t *testing.T) {
 	sy, fx := testSync(t, "", "")
-	fx.desc = sy.buildDescription()
+	fx.desc = sy.buildDescription(sy.cfg.Snapshot())
 	fx.topic = sy.nextLine()
 
 	sy.RenderChannel()
@@ -88,7 +88,7 @@ func TestRenderChannelBatchesChangedFieldsInOneEdit(t *testing.T) {
 
 func TestRenderChannelEditsOnlyChangedFields(t *testing.T) {
 	sy, fx := testSync(t, "", "alt-topic")
-	fx.desc = sy.buildDescription()
+	fx.desc = sy.buildDescription(sy.cfg.Snapshot())
 
 	sy.RenderChannel()
 

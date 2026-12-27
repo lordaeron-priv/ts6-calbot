@@ -28,24 +28,26 @@ type Execer interface {
 
 // Reminder tickt zyklisch und stoesst die faelligen Aktionen an.
 type Reminder struct {
-	cfg  *config.Config
+	cfg  *config.Runtime
 	st   *store.Store
 	q    Execer
 	sync *syncui.Sync
 	log  *slog.Logger
-	lang string
 	stop chan struct{}
 }
 
-func New(cfg *config.Config, st *store.Store, q Execer,
+func New(cfg *config.Runtime, st *store.Store, q Execer,
 	sy *syncui.Sync, log *slog.Logger) *Reminder {
 	return &Reminder{cfg: cfg, st: st, q: q, sync: sy, log: log,
-		lang: cfg.Bot.Lang, stop: make(chan struct{})}
+		stop: make(chan struct{})}
 }
+
+// lang = aktuelle Sprache aus dem jeweils gueltigen Config-Snapshot.
+func (r *Reminder) lang() string { return r.cfg.Snapshot().Bot.Lang }
 
 // Run = Scheduler-Loop (blockierend; via go gestartet).
 func (r *Reminder) Run() {
-	t := time.NewTicker(time.Duration(r.cfg.Remind.TickSec) * time.Second)
+	t := time.NewTicker(time.Duration(r.cfg.Snapshot().Remind.TickSec) * time.Second)
 	defer t.Stop()
 	for {
 		select {
@@ -123,7 +125,7 @@ func (r *Reminder) pokeAttendees(e *store.Event) {
 	if err != nil {
 		return
 	}
-	text := i18n.T(r.lang, "poke", e.ID, e.Title)
+	text := i18n.T(r.lang(), "poke", e.ID, e.Title)
 	online := r.onlineClids()
 	sent := false
 	for _, rv := range rsvps {
@@ -178,7 +180,7 @@ func (r *Reminder) sendReminders(e *store.Event) bool {
 	if err != nil {
 		return false
 	}
-	text := i18n.T(r.lang, "reminder", e.ID, e.Title, e.RemindMin,
+	text := i18n.T(r.lang(), "reminder", e.ID, e.Title, e.RemindMin,
 		time.Unix(e.StartTS, 0).Format("15:04"))
 	online := r.onlineClids()
 	sent := false
@@ -204,7 +206,7 @@ func (r *Reminder) sendReminders(e *store.Event) bool {
 			res := r.q.Exec((&query.Command{Name: "messagesend"}).
 				P("cluid", uid).
 				P("subject", fmt.Sprintf("%s: %s",
-					i18n.T(r.lang, "ui.brand"), e.Title)).
+					i18n.T(r.lang(), "ui.brand"), e.Title)).
 				P("message", text))
 			sent = sent || res.OK
 		}

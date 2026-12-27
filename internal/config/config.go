@@ -347,7 +347,7 @@ func ValidTheme(name string) bool {
 // ThemeLook = {Banner, Logo} fuer ein Theme — explizit in config.yaml
 // gesetzte Werte schlagen die Theme-Defaults; sonst Theme-Default
 // (Disk-Theme schattet eingebettetes gleichen Namens).
-func (c *Config) ThemeLook(theme string) (banner, logo string) {
+func (c Config) ThemeLook(theme string) (banner, logo string) {
 	if theme == c.Web.Theme {
 		return c.Web.Banner, c.Web.Logo
 	}
@@ -460,9 +460,10 @@ var SettingKeys = []string{
 	"remind.default_min", "license.warn_days", "license.expiry",
 }
 
-// ApplySetting setzt einen effektiven Wert live in der Config
-// (Caller loest DB-Overlay vs. yaml-Default auf).
-func (c *Config) ApplySetting(key, val string) {
+// applySetting setzt einen effektiven Wert live in der Config
+// (Caller loest DB-Overlay vs. yaml-Default auf). Intern, damit
+// Laufzeit-Mutationen nur ueber die synchronisierte Runtime laufen.
+func (c *Config) applySetting(key, val string) {
 	switch key {
 	case "web.theme":
 		if ValidTheme(val) {
@@ -623,13 +624,13 @@ func inList(list []string, cldbid string, sgs []string,
 
 // IsAdmin = Vollzugriff (Hoster). Kein "*" hier —
 // das waere Volladmin fuer jeden Eingeloggten.
-func (c *Config) IsAdmin(cldbid string, clientSgs []string) bool {
+func (c Config) IsAdmin(cldbid string, clientSgs []string) bool {
 	return inList(c.Calendar.Admins, cldbid, clientSgs, false)
 }
 
 // IsPlanner = darf Events anlegen + eigene verwalten
 // (Admins implizit eingeschlossen; "*" offen fuer alle).
-func (c *Config) IsPlanner(cldbid string, clientSgs []string) bool {
+func (c Config) IsPlanner(cldbid string, clientSgs []string) bool {
 	return c.IsAdmin(cldbid, clientSgs) ||
 		inList(c.Calendar.Planners, cldbid, clientSgs, true)
 }

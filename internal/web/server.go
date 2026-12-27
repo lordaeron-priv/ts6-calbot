@@ -60,18 +60,18 @@ var Roles = []string{"tank", "heal", "dps"}
 
 // Server = HTTP-UI.
 type Server struct {
-	cfg  *config.Config
+	cfg  *config.Runtime
 	yaml config.Config // yaml-Snapshot (vor DB-Overlay)
 	st   *store.Store
 	bot  TokenRedeemer
 	log  *slog.Logger
 	tpl  *template.Template
-	lang string // fuer Bot-PMs (promoted etc.)
 
-	mu       sync.Mutex
-	sessions map[string]session
-	flashes  map[string]string // session-cookie → einmalige Anzeige
-	OnChange func()            // Sync-Trigger
+	mu         sync.Mutex
+	settingsMu sync.Mutex // serialisiert Admin-Overlay-Aenderungen
+	sessions   map[string]session
+	flashes    map[string]string // session-cookie → einmalige Anzeige
+	OnChange   func()            // Sync-Trigger
 
 	sr       *softres.Client
 	srMu     sync.Mutex
@@ -89,7 +89,7 @@ type srCnt struct {
 	at time.Time
 }
 
-func New(cfg *config.Config, st *store.Store, bot TokenRedeemer,
+func New(cfg *config.Runtime, st *store.Store, bot TokenRedeemer,
 	log *slog.Logger) (*Server, error) {
 	tpl, err := template.New("").Funcs(template.FuncMap{
 		"typeImg": typeImg,
@@ -99,18 +99,25 @@ func New(cfg *config.Config, st *store.Store, bot TokenRedeemer,
 	if err != nil {
 		return nil, fmt.Errorf("templates: %w", err)
 	}
-	s := &Server{cfg: cfg, yaml: *cfg, st: st, bot: bot, log: log, tpl: tpl,
-		lang: cfg.Bot.Lang, sessions: map[string]session{},
-		flashes: map[string]string{}, sr: softres.New(),
+	s := &Server{cfg: cfg, yaml: cfg.Snapshot(), st: st, bot: bot, log: log, tpl: tpl,
+		sessions: map[string]session{},
+		flashes:  map[string]string{}, sr: softres.New(),
 		srCount: map[string]srCnt{}}
 	// DB-Overlay ueber config.yaml anwenden
 	if ov, err := st.AllSettings(); err != nil {
 		log.Error("settings overlay", "err", err)
 	} else {
-		for k, v := range ov {
-			cfg.ApplySetting(k, v)
+		keys := make([]string, 0, len(ov))
+		for k := range ov {
+			keys = append(keys, k)
 		}
-		s.lang = cfg.Bot.Lang
+		sort.Strings(keys)
+		updates := make([]config.SettingUpdate, 0, len(keys))
+		for _, k := range keys {
+			updates = append(updates,
+				config.SettingUpdate{Key: k, Value: ov[k]})
+		}
+		cfg.ApplySettings(updates)
 	}
 	return s, nil
 }
@@ -245,8 +252,9 @@ func (s *Server) Run() error {
 	mux.HandleFunc("GET /login", s.loginForm)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
-	s.log.Info("web-ui", "listen", s.cfg.Web.Listen)
-	return http.ListenAndServe(s.cfg.Web.Listen, mux)
+	listen := s.cfg.Snapshot().Web.Listen
+	s.log.Info("web-ui", "listen", listen)
+	return http.ListenAndServe(listen, mux)
 }
 
 // serveIcon = Icons aus dem Embed FS; fehlt die Datei dort, kommt sie
@@ -351,7 +359,7 @@ func (s *Server) langOf(r *http.Request) string {
 		(c.Value == "de" || c.Value == "en") {
 		return c.Value
 	}
-	return s.lang
+	return s.cfg.Snapshot().Bot.Lang
 }
 
 // tr = UI-Text in der Sprache des Requests.
@@ -473,7 +481,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 // login = Admin-Token (Vollzugriff) oder nick+Einmal-Token.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if tok := strings.TrimSpace(r.FormValue("token")); tok != "" {
-		if s.cfg.Web.AdminToken != "" && tok == s.cfg.Web.AdminToken {
+		if adm := s.cfg.Snapshot().Web.AdminToken; adm != "" && tok == adm {
 			s.newSession(w, session{admin: true, nick: "Admin"})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
@@ -569,8 +577,9 @@ func (s *Server) rsvp(w http.ResponseWriter, r *http.Request) {
 // notifyPromoted informiert nachgerueckte Standby-User per PM
 // (selber i18n-Text wie der Bot-Pfad).
 func (s *Server) notifyPromoted(ids []string, e *store.Event) {
+	lang := s.cfg.Snapshot().Bot.Lang
 	for _, dbid := range ids {
-		s.bot.PMUser(dbid, i18n.T(s.lang, "promoted", e.ID, e.Title))
+		s.bot.PMUser(dbid, i18n.T(lang, "promoted", e.ID, e.Title))
 	}
 }
 
@@ -642,22 +651,23 @@ func (v vm) Tr(key string, args ...interface{}) string {
 func (s *Server) baseVM(r *http.Request) vm {
 	se, ok := s.getSession(r)
 	tpls, _ := s.st.ListTemplates()
+	cfg := s.cfg.Snapshot()
 	// Theme: rc_theme-Cookie (Spieler-Wahl) schlaegt config-Default
-	theme, self := s.cfg.Web.Theme, false
+	theme, self := cfg.Web.Theme, false
 	if c, err := r.Cookie("rc_theme"); err == nil &&
 		config.ValidTheme(c.Value) {
-		theme, self = c.Value, c.Value != s.cfg.Web.Theme
+		theme, self = c.Value, c.Value != cfg.Web.Theme
 	}
-	banner, logo := s.cfg.ThemeLook(theme)
+	banner, logo := cfg.ThemeLook(theme)
 	lang := s.langOf(r)
 	return vm{LoggedIn: ok, Nick: se.nick,
 		CanPlan: ok && s.canPlan(se), IsAdmin: ok && se.admin,
-		PublicURL: s.cfg.Web.PublicURL,
-		ThemeCSS:  s.cfg.Web.ThemeCSS,
+		PublicURL: cfg.Web.PublicURL,
+		ThemeCSS:  cfg.Web.ThemeCSS,
 		ThemeCSS2: config.ThemeCSSURL(theme),
 		Theme:     theme, Banner: banner, Logo: logo,
 		Themes: config.ThemeNames(), ThemeSelf: self,
-		Lang: lang, LangSelf: lang != s.lang,
+		Lang: lang, LangSelf: lang != cfg.Bot.Lang,
 		Types: EventTypes, Roles: Roles, Classes: cal.Classes,
 		Templates: tpls, TplGroups: groupTemplates(tpls, lang)}
 }
@@ -1108,12 +1118,12 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 		Keys       []string
 		Flash      string
 		Saved      bool
-		TErr       string         // i18n-Key eines Theme-Upload-Fehlers
-		DiskThemes []string       // nachinstallierte Themes
-		Cfg        *config.Config // effektive Werte + Query-Read-only
+		TErr       string        // i18n-Key eines Theme-Upload-Fehlers
+		DiskThemes []string      // nachinstallierte Themes
+		Cfg        config.Config // effektive Werte + Query-Read-only
 		Lic        *licwatch.Status
 	}{vm: s.baseVM(r), Saved: r.URL.Query().Get("saved") == "1",
-		Keys: config.SettingKeys, Cfg: s.cfg,
+		Keys: config.SettingKeys, Cfg: s.cfg.Snapshot(),
 		TErr: r.URL.Query().Get("terr"), DiskThemes: config.DiskThemeNames()}
 	ov, err := s.st.AllSettings()
 	if err != nil {
@@ -1140,15 +1150,15 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 // (z.B. Token-TTL) lassen andere Overlay-Werte unberuehrt.
 func (s *Server) adminSave(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
+	dbUpdates := map[string]string{}
+	rtUpdates := make([]config.SettingUpdate, 0, len(config.SettingKeys))
 	for _, k := range config.SettingKeys {
 		if _, ok := r.PostForm["k_"+k]; !ok {
 			continue // Feld nicht im Formular → unveraendert lassen
 		}
-		v := strings.TrimSpace(r.FormValue("k_" + k))
-		if err := s.st.SetSetting(k, v); err != nil {
-			s.err(w, r, "err.db", http.StatusInternalServerError)
-			return
-		}
+		formVal := strings.TrimSpace(r.FormValue("k_" + k))
+		dbUpdates[k] = formVal
+		v := formVal
 		if v == "" {
 			v = s.yaml.Value(k) // Reset auf config.yaml
 			// banner/logo: "" muss den Theme-Default-Modus
@@ -1159,10 +1169,21 @@ func (s *Server) adminSave(w http.ResponseWriter, r *http.Request) {
 				v = ""
 			}
 		}
-		s.cfg.ApplySetting(k, v)
+		rtUpdates = append(rtUpdates, config.SettingUpdate{Key: k, Value: v})
 	}
-	s.lang = s.cfg.Bot.Lang // PM-Defaults mitziehen
-	s.changed()             // Channel-Name/Desc koennen sich geaendert haben
+	if len(dbUpdates) > 0 {
+		s.settingsMu.Lock()
+		err := s.st.SetSettings(dbUpdates)
+		if err == nil {
+			s.cfg.ApplySettings(rtUpdates)
+		}
+		s.settingsMu.Unlock()
+		if err != nil {
+			s.err(w, r, "err.db", http.StatusInternalServerError)
+			return
+		}
+	}
+	s.changed() // Channel-Name/Desc koennen sich geaendert haben
 	http.Redirect(w, r, "/admin?saved=1", http.StatusSeeOther)
 }
 
@@ -1172,11 +1193,16 @@ func (s *Server) adminToken(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 16)
 	rand.Read(b)
 	tok := hex.EncodeToString(b)
-	if err := s.st.SetSetting("web.admin_token", tok); err != nil {
+	s.settingsMu.Lock()
+	err := s.st.SetSetting("web.admin_token", tok)
+	if err == nil {
+		s.cfg.ApplySetting("web.admin_token", tok)
+	}
+	s.settingsMu.Unlock()
+	if err != nil {
 		s.err(w, r, "err.db", http.StatusInternalServerError)
 		return
 	}
-	s.cfg.ApplySetting("web.admin_token", tok)
 	if c, err := r.Cookie("rc_session"); err == nil {
 		s.mu.Lock()
 		s.flashes[c.Value] = tok
@@ -1188,8 +1214,10 @@ func (s *Server) adminToken(w http.ResponseWriter, r *http.Request) {
 // rescanThemes: Disk-Themes neu einlesen; wurde das aktive Theme
 // geloescht, faellt die Config auf "wow" zurueck.
 func (s *Server) rescanThemes() {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	config.ScanThemes()
-	if !config.ValidTheme(s.cfg.Web.Theme) {
+	if !config.ValidTheme(s.cfg.Snapshot().Web.Theme) {
 		s.cfg.ApplySetting("web.theme", "wow")
 	}
 }
@@ -1458,7 +1486,7 @@ func (s *Server) formEvent(r *http.Request, old *store.Event) (*store.Event, boo
 	if rm, err := strconv.Atoi(r.FormValue("remind_min")); err == nil && rm >= 0 {
 		e.RemindMin = rm
 	} else if e.RemindMin == 0 {
-		e.RemindMin = s.cfg.Remind.DefaultMin
+		e.RemindMin = s.cfg.Snapshot().Remind.DefaultMin
 	}
 	return e, true
 }
@@ -1656,7 +1684,8 @@ func (s *Server) icsEvent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeICS(w http.ResponseWriter, r *http.Request,
 	evs []store.Event) {
 	host := "raidcal"
-	base := strings.TrimRight(s.cfg.Web.PublicURL, "/")
+	cfg := s.cfg.Snapshot()
+	base := strings.TrimRight(cfg.Web.PublicURL, "/")
 	if u, err := url.Parse(base); err == nil && u.Host != "" {
 		host = u.Hostname()
 	} else {
@@ -1665,7 +1694,7 @@ func (s *Server) writeICS(w http.ResponseWriter, r *http.Request,
 	var b strings.Builder
 	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
 		"PRODID:-//raidcal//RaidKalender//DE\r\nCALSCALE:GREGORIAN\r\n")
-	icsProp(&b, "X-WR-CALNAME", icsEsc(s.cfg.Bot.Name))
+	icsProp(&b, "X-WR-CALNAME", icsEsc(cfg.Bot.Name))
 	dtstamp := time.Now().UTC().Format("20060102T150405Z")
 	for _, e := range evs {
 		b.WriteString("BEGIN:VEVENT\r\n")

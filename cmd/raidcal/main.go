@@ -47,9 +47,10 @@ func main() {
 	defer st.Close()
 
 	// Verdrahtung
-	sess := session.New(cfg, log)
-	sy := syncui.New(cfg, st, sess, log)
-	b := bot.New(cfg, st, sess, log)
+	rc := config.NewRuntime(cfg)
+	sess := session.New(rc, log)
+	sy := syncui.New(rc, st, sess, log)
+	b := bot.New(rc, st, sess, log)
 	sess.NotifyFunc = func(name string, props map[string]string) {
 		if name == "notifytextmessage" {
 			b.HandleTextMessage(props)
@@ -59,7 +60,7 @@ func main() {
 	b.OnChange = trigger
 	sess.ConnectedFunc = trigger
 
-	webSrv, err := web.New(cfg, st, b, log)
+	webSrv, err := web.New(rc, st, b, log)
 	if err != nil {
 		log.Error("web", "err", err)
 		os.Exit(1)
@@ -78,12 +79,12 @@ func main() {
 			}
 		}()
 	}
-	rem := remind.New(cfg, st, sess, sy, log)
+	rem := remind.New(rc, st, sess, sy, log)
 	go rem.Run()
 
 	// License/upstream watchdog: warns before the beta license expires
 	// and when new TS6 server releases appear (daily; status in /admin).
-	lw := licwatch.New(cfg, log)
+	lw := licwatch.New(rc, log)
 	webSrv.LicStatus = lw.Status
 	go lw.Run(ctx, sess)
 
