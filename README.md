@@ -1,5 +1,12 @@
 # ts6-calbot (RaidCal)
 
+> **⚠️ Moved — this project continues as [TS6Server-Suite](https://github.com/lordaeron-priv/TS6Server-Suite).**
+> The calendar is the suite's core; everything here (web UI, signups,
+> polls, reminders, iCal) works there out of the box, plus optional
+> community modules (webhooks, onboarding, audit, automod).
+> **New releases ship only on the suite repo.** This repository is
+> archived and kept for history.
+
 Raid/event calendar bot for **TeamSpeak 6** — a standalone Go service
 built purely on the **ServerQuery interface** (SSH :10022). No plugin,
 no client patching, no server modification.
